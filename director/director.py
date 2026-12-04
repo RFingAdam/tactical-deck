@@ -28,6 +28,7 @@ from urllib.parse import urlparse, urlsplit
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from engines import make_engine  # noqa: E402
+from ptt import FALLBACK_SECONDS, PttHolder, should_hold_ptt, validate_ptt  # noqa: E402
 from slobs import StreamlabsDucker  # noqa: E402
 
 CONFIG_DEFAULT = ROOT / "config.default.json"
@@ -136,6 +137,9 @@ def validate_config(cfg: dict) -> None:
         if not isinstance(entry, str):
             raise ValueError("allowed_origins entries must be strings")
         _origin(entry)
+    ptt_cfg = cfg.get("ptt")
+    if ptt_cfg is not None:
+        validate_ptt(ptt_cfg)
     for name, combo in cfg.get("combos", {}).items():
         for key in ("steps", "on", "off", "loop"):
             for step in combo.get(key, []):
@@ -167,6 +171,8 @@ class Director:
         self.engine_status: dict = {}
         self.stream_ducked = False
         self._last_active = 0.0
+        self._clip_len: dict[str, float] = {}
+        self.ptt = PttHolder(cfg.get("ptt") or {})
         self.apply_engine_settings()
         self.apply_hud_settings()
         threading.Thread(target=self._duck_loop, daemon=True, name="duck").start()
@@ -204,12 +210,31 @@ class Director:
             self.cfg = new_cfg
             save_config(new_cfg)
             self.ducker.configure(new_cfg.get("streamlabs", {}))
+            self.ptt.configure(new_cfg.get("ptt") or {})
         self.apply_engine_settings()
         self.apply_hud_settings()
         self.log_event("settings", "saved")
 
     # -- actions -------------------------------------------------------------------
+    def _clip_seconds(self, clip: str) -> float:
+        with self.lock:
+            cached = self._clip_len.get(clip)
+        if cached is not None:
+            return cached
+        seconds = FALLBACK_SECONDS
+        try:
+            lengths = {c["id"]: float(c["seconds"]) for c in self.engine.library().get("clips", []) if c.get("seconds")}
+            with self.lock:
+                self._clip_len.update(lengths)
+                seconds = self._clip_len.get(clip, FALLBACK_SECONDS)
+        except Exception:
+            pass
+        return seconds
+
     def play(self, clip: str, origin="deck") -> None:
+        # Only explicit deck/pad taps hold T. Combos and HUD auto events stay on stream/overlay.
+        if should_hold_ptt(origin):
+            self.ptt.hold(self._clip_seconds(clip), clip)
         self.engine.play(clip)
         self.log_event(origin, f"play {clip}")
 
@@ -230,6 +255,7 @@ class Director:
                         self.log_event("error", f"stop all: restoring {name}: {e}")
         self.toggles.clear()
         self.engine.stop()
+        self.ptt.release()
         self.log_event("deck", "stop all")
 
     def _run_steps(self, steps, cancel: threading.Event) -> None:
@@ -451,7 +477,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/trims" and method == "POST":
                 return self._send(200, d.engine.apply_trims(json.loads(body)))
             if path.startswith("/play/"):
-                d.play(path[6:])
+                d.play(path[6:])  # origin "deck": explicit tap; holds T. Combos/HUD auto do not.
                 return self._send(200, {"ok": True})
             if path.startswith("/combo/"):
                 return self._send(200, d.combo(path[7:]))
@@ -488,6 +514,7 @@ def main():
     if "--demo" in sys.argv:
         cfg["engine"] = {**cfg["engine"], "type": "demo"}
         cfg["streamlabs"] = {**cfg.get("streamlabs", {}), "enabled": False}
+        cfg["ptt"] = {**cfg.get("ptt", {}), "enabled": False}
     validate_config(cfg)
     server = ThreadingHTTPServer((cfg.get("host", "127.0.0.1"), int(cfg.get("port", 8781))), Handler)
     server.daemon_threads = True
@@ -497,6 +524,7 @@ def main():
         server.serve_forever(poll_interval=0.25)
     finally:
         server.director.closed.set()
+        server.director.ptt.release()
         server.director.ducker.release(cfg["duck"], force=True)
 
 
