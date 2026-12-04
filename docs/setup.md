@@ -29,6 +29,7 @@ A copy of this guide lives in [Haven Deck](https://github.com/RFingAdam/haven-de
 | `port` | `8781` | Leave unless that port is taken. |
 | `allowed_hosts` | `[]` | Host header values to accept, such as `"<stream-pc>"`. Hostname or IP, optional port. Loopback is always allowed. No wildcards and no URLs. |
 | `allowed_origins` | `[]` | Bare origins such as `"http://127.0.0.1:4173"`. Needed when a browser — or Haven Deck's proxy forwarding that browser's `Origin` — posts to Director. No paths, no wildcards. |
+| `ptt` | on, `http://127.0.0.1:8776` | Optional. Hold in-game proximity PTT (T only, never Y) for **explicit** `/play/` taps. Auto kill/death, combos, and HUD triggers do not hold T. Needs a local helper on that loopback port. Set `"ptt": {"enabled": false}` to disable. |
 
 Restart Director after you edit this file.
 

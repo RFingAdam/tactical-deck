@@ -15,6 +15,7 @@ def director(monkeypatch, tmp_path):
     cfg = dmod.load_config()
     cfg["engine"]["type"] = "demo"
     cfg["streamlabs"]["enabled"] = False
+    cfg["ptt"]["enabled"] = False
     d = dmod.Director(cfg)
     yield d
     d.closed.set()

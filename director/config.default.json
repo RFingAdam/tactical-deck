@@ -14,6 +14,16 @@
   "hud": {
     "url": "http://127.0.0.1:8790"
   },
+  "ptt": {
+    "enabled": true,
+    "url": "http://127.0.0.1:8776",
+    "down_path": "/down",
+    "up_path": "/up",
+    "key": "T",
+    "slack_ms": 150,
+    "max_ms": 75000,
+    "timeout_s": 0.4
+  },
   "streamlabs": {
     "enabled": true,
     "port": 59650,
