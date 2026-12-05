@@ -56,7 +56,9 @@ class HavenEngine:
         lib = _http("GET", f"{self.url}/library")
         return {"clips": [{"id": c["id"], "label": c.get("label", c["id"]), "category": c.get("category", ""),
                            "seconds": c.get("seconds") or c.get("duration"), "trim_db": c.get("trim_db", 0),
-                           "empty": bool(c.get("empty"))} for c in lib.get("clips", [])]}
+                           "empty": bool(c.get("empty")),
+                           **{k: c[k] for k in ("title", "style", "page", "kind") if isinstance(c.get(k), str)}}
+                          for c in lib.get("clips", [])]}
 
     def apply_trims(self, trims: dict) -> dict:
         """Per-button level. Edits Haven's library, validates with Haven's own loader, reloads."""

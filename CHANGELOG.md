@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Haven: add your own songs and spoken lines.** `tools/haven/add_song.py` adds files one at a time or from an inbox folder, assigns deck pages, and backs up the library before every change. See [docs/songs.md](docs/songs.md).
+- **Haven: loudness tool.** `tools/haven/haven_loudness.py` normalizes and limits clips so they stay under Haven FX's soundboard clamp.
+- **Director:** `/api/library` now passes through a Haven clip's `title`, `style`, `page` and `kind` when present.
+- **Tests:** library fields, loudness and the add tool.
+
 ## v1.2.0 (2026-10-18)
 
 - **HUD: DEBT PAID tile.** Shows the money earned this stream, read off the in-game balance. Increases add up, spending never takes the total back down, and it resets with the session. Readings have to repeat before they count (longer for big moves and for a balance with its leading digit chopped off), a drop that bounces back within 4 minutes counts as a misread, and single jumps over $150k are ignored. `GET /api/cash/<balance>` corrects it by hand.
