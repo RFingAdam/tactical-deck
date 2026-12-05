@@ -279,6 +279,7 @@ director/       the brain: HTTP API, combos, ducking, reactive rules, settings U
 synth/          tactical_pack.py renders the 24-clip pack from code (CC BY 4.0)
 hud/            Protocol HUD overlay + OCR auto-detect (+ tools/ calibration kit)
 integrations/   companion/ page installer · haven/ pack installer
+tools/haven/    add your own songs to Haven FX (docs/songs.md)
 sounds/         rendered packs land here (WAVs are git-ignored)
 tests/          Director logic, loudness spec, HUD detector + DEBT PAID; runs on Linux and Windows CI
 ```
