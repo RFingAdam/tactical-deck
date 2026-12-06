@@ -274,6 +274,8 @@ def test_revive_ring_then_standing_up_fires_after_the_grace_window(monkeypatch):
 
 def test_ring_fraction_reads_green_ring_not_gameplay():
     pil = pytest.importorskip("PIL.Image")
+    if not hasattr(pil, "new"):                           # CI stubs PIL for the pure-logic tests
+        pytest.skip("real Pillow not installed")
     pytest.importorskip("numpy")
     W, H = 1000, 400
     dark, ring = pil.new("RGB", (W, H), (20, 20, 20)), pil.new("RGB", (W, H), (20, 20, 20))
