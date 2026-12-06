@@ -31,7 +31,8 @@ def streak_text(n):
 
 class StatusLine:
     MIN_HOLD_S = 4.0        # anti-flicker: a line stays at least this long unless outranked
-    DOWN_MAX_S = 75.0       # a missed revive must not leave "DOWN" up while he's fighting
+    DOWN_MAX_S = 300.0      # a missed revive must not leave "DOWN" up forever, but real downs run 3+ minutes (kills,
+                            # death, a seat and the deploy screen all clear it sooner)
     KIA_MAX_S = 30.0        # "KIA" until the deploy screen shows (or this times out)
     STREAK_HOLD_S = 20.0    # after the last kill
     STREAK_MIN = 3

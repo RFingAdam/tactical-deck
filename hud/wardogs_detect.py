@@ -43,8 +43,15 @@ def set_frame_game_rect(rect):
         return
     _FRAME_GAME_RECT = tuple(int(v) for v in rect)
 
-# OCR is noisy on thin HUD text, so match loosely.
-RE_CONFIRM = re.compile(r"(C[O0C]N?F[I1lL|]R|NF[I1lL|]R[MHN]|[KR][I1lL|]{1,3}[\s.>]*[CE][O0CD]N)", re.I)
+# OCR is noisy on thin HUD text, so match loosely, but not so loosely that a menu "CONFIRM" button, "CONFIRM PURCHASE",
+# "CONFIRMATION" or "SKILL CONTROL" counts as a kill: CONFIRM must run on into the "ED" of "CONFIRMED", and the
+# "KILL CON..." alternative must start a word and must not be CON-T(rol / ribution / act).
+RE_CONFIRM = re.compile(r"(C[O0C]N?F[I1lL|]R[MHN]?[E3D]|NF[I1lL|]R[MHN]?[E3D]|(?<![A-Z])[KR][I1lL|]{1,3}[\s.>]*[CE][O0CD]N(?!T))", re.I)
+# Cheap "something that could be the banner" hint on the first (gray) read: decides whether the other two
+# preprocessing variants are worth running this frame.
+RE_CONFIRM_HINT = re.compile(r"K[I1lL|]L|[I1lL|]LL|C[O0C]NF|[O0]NF[I1lL|]|NF[I1lL|]R|F[I1lL|]RM|[MN][E3]D|[KR][I1lL|]{1,3}[\s.>]*[CE][O0C]", re.I)
+# Match-to-match loading screen: "// DEPLOYING... PLEASE STANDBY" in a box at the centre of the screen.
+RE_LOADING = re.compile(r"ST[A4]ND\s*BY|PLE[A4]SE\s*ST[A4]ND|//\s*DEPL[O0]Y[I1l|]NG", re.I)
 RE_WIN = re.compile(r"V[I1l|]CT[O0]RY", re.I)
 # "RESPAWNING IN 4..." on black = a real death, on its own.
 RE_RESPAWN = re.compile(r"RESP[A4]WN[I1l|]NG|SP[A4]WN[I1l|]NG\s*[I1l|]N", re.I)
@@ -61,6 +68,8 @@ RE_MENU = re.compile(r"INVENT[O0]RY|BACKPACK|L[O0]AD[O0]UT|EQUIP|SETTINGS|[O0]PT
 _DEFAULT_REGIONS = {k: tuple(v) for k, v in REGIONS.items()}
 _DEFAULT_RE = {
     "confirm": RE_CONFIRM,
+    "confirm_hint": RE_CONFIRM_HINT,
+    "loading": RE_LOADING,
     "win": RE_WIN,
     "respawn": RE_RESPAWN,
     "respawn_if_downed": RE_RESPAWN_IF_DOWNED,
@@ -73,11 +82,13 @@ _DEFAULT_RE = {
 
 def apply_detect_profile(profile):
     """Replace OCR regions and keywords from a games/*.json profile. Restores Wardogs defaults if detect is omitted."""
-    global REGIONS, RE_CONFIRM, RE_WIN, RE_RESPAWN, RE_RESPAWN_IF_DOWNED, RE_DAMAGELOG, RE_DOWNED, RE_MENU, RE_CASH
+    global REGIONS, RE_CONFIRM, RE_CONFIRM_HINT, RE_LOADING, RE_WIN, RE_RESPAWN, RE_RESPAWN_IF_DOWNED, RE_DAMAGELOG, RE_DOWNED, RE_MENU, RE_CASH
     det = (profile or {}).get("detect") if isinstance(profile, dict) else None
     if not det:
         REGIONS = dict(_DEFAULT_REGIONS)
         RE_CONFIRM = _DEFAULT_RE["confirm"]
+        RE_CONFIRM_HINT = _DEFAULT_RE["confirm_hint"]
+        RE_LOADING = _DEFAULT_RE["loading"]
         RE_WIN = _DEFAULT_RE["win"]
         RE_RESPAWN = _DEFAULT_RE["respawn"]
         RE_RESPAWN_IF_DOWNED = _DEFAULT_RE["respawn_if_downed"]
@@ -97,6 +108,10 @@ def apply_detect_profile(profile):
         return re.compile(s, re.I)
 
     RE_CONFIRM = rx("confirm")
+    # A profile without its own hint pattern escalates every frame (all three variants), as before the adaptive read.
+    hint = kws.get("confirm_hint")
+    RE_CONFIRM_HINT = re.compile(hint, re.I) if hint else (None if regions else _DEFAULT_RE["confirm_hint"])
+    RE_LOADING = rx("loading")
     RE_WIN = rx("win")
     RE_RESPAWN = rx("respawn")
     RE_RESPAWN_IF_DOWNED = rx("respawn_if_downed")
@@ -149,14 +164,24 @@ def v_thr(c):
     return c.convert("L").point(lambda v: 0 if v > 170 else 255).convert("RGBA")
 
 
-def count_confirm(frame):
+def _has_text(lines):
+    """True if an OCR read came back with anything that looks like words (3+ letters)."""
+    return any(re.search(r"[A-Za-z]{3,}", ln) for ln in lines)
+
+
+def count_confirm(frame, full=False):
+    """KILL CONFIRMED lines under the crosshair. The gray read goes first; the inverted and thresholded reads
+    (which only exist to rescue a gray read that missed) run only when `full` is set (a periodic safety pass or a
+    burst already under way), when gray found a line, or when gray's text looks like part of the banner. In plain
+    gameplay that is one OCR read per frame instead of three."""
     c = region(frame, "confirm")
-    best, seen = 0, []
-    for fn in (v_gray, v_inv, v_thr):
-        lines = ocr_lines(fn(c))
-        n = sum(1 for s in lines if RE_CONFIRM.search(s))
-        seen.append(lines)
-        best = max(best, n)
+    lines = ocr_lines(v_gray(c))
+    best, seen = sum(1 for s in lines if RE_CONFIRM.search(s)), [lines]
+    if full or best or RE_CONFIRM_HINT is None or RE_CONFIRM_HINT.search(" ".join(lines)):
+        for fn in (v_inv, v_thr):
+            lines = ocr_lines(fn(c))
+            seen.append(lines)
+            best = max(best, sum(1 for s in lines if RE_CONFIRM.search(s)))
     return best, seen
 
 
@@ -165,17 +190,24 @@ def count_confirm(frame):
 SIDE_TEXT = []
 
 
-def downed_cues(frame):
-    """True if the downed UI is up: the GIVE UP prompt OR the VIEW DAMAGE LOG panel."""
-    down, text = is_downed(frame)
+def downed_cues(frame, full=False):
+    """True if the downed UI is up: the GIVE UP prompt OR the VIEW DAMAGE LOG panel. Each region is read through
+    the gray variant first; the inverted variant only runs for `full` passes or when gray returned word-like text."""
+    down, text = is_downed(frame, full)
     if down:
         return True, text
     c = region(frame, "damagelog")
-    for fn in (v_gray, v_inv):
-        t = " ".join(ocr_lines(fn(c)))
-        SIDE_TEXT.append(t)
+    for i, fn in enumerate((v_gray, v_inv)):
+        lines = ocr_lines(fn(c))
+        t = " ".join(lines)
+        if i == 0:
+            SIDE_TEXT.append(t)
+        elif t.strip():
+            SIDE_TEXT.append(t)
         if RE_DAMAGELOG.search(t):
             return True, t
+        if i == 0 and not (full or _has_text(lines)):
+            break
     return False, ""
 
 
@@ -296,6 +328,30 @@ def looks_chopped(cur, v, tol=3_000):
     return v < cur and cur >= 10 ** k and abs(v - cur % 10 ** k) <= tol
 
 
+REVIVE_RING_MIN = 0.004   # green share of the downed strip that means "a teammate is reviving you"
+
+
+def ring_fraction(frame):
+    """Share of bright-green pixels in the downed-prompt strip. While a teammate revives you the game swaps the
+    GIVE UP / CALL FOR HELP prompt for a green progress ring there, for up to ~20 s, and no text is left to read.
+    Pure pixel maths on a small crop (no OCR); 0.0 when numpy or the crop is unavailable."""
+    try:
+        import numpy as np
+        W, H = frame.size
+        l, t, r, b = REGIONS["downed"]
+        gx, gy, gw, gh = _FRAME_GAME_RECT if _FRAME_GAME_RECT else (0, 0, W, H)
+        crop = frame.crop((int(gx + l * gw), int(gy + t * gh), int(gx + r * gw), int(gy + b * gh)))
+        a = np.asarray(crop.convert("RGB"), dtype=np.int16)[::2, ::2]
+        red, green, blue = a[..., 0], a[..., 1], a[..., 2]
+        return float(((green > 140) & (green - red > 60) & (green - blue > 40)).mean())
+    except Exception:
+        return 0.0
+
+
+def is_reviving(frame):
+    return ring_fraction(frame) >= REVIVE_RING_MIN
+
+
 def is_occluded(frame):
     """True when a full-screen menu/inventory/map covers the HUD. The 3D world yields almost no OCR words;
     menus yield many lines or a known menu keyword. Only called while downed, so its cost is bounded."""
@@ -304,12 +360,15 @@ def is_occluded(frame):
     return len(wordy) >= 4 or bool(RE_MENU.search(" ".join(lines)))
 
 
-def is_downed(frame):
+def is_downed(frame, full=False):
     c = region(frame, "downed")
-    for fn in (v_gray, v_inv):
-        text = " ".join(ocr_lines(fn(c)))
+    for i, fn in enumerate((v_gray, v_inv)):
+        lines = ocr_lines(fn(c))
+        text = " ".join(lines)
         if RE_DOWNED.search(text):
             return True, text
+        if i == 0 and not (full or _has_text(lines)):
+            break
     return False, ""
 
 
@@ -318,7 +377,16 @@ class Detector:
 
     REVIVE_CLEAR_S = 6.0     # downed UI must be gone this long (in visible gameplay) before "revived"
     FEED_GAP_S = 1.5         # a longer gap between frames = game lost focus (alt-tab); restart the grace window
-    MAX_DOWN_S = 120.0       # a "revive" this long after going down is stale; clear silently instead
+    MAX_DOWN_S = 120.0       # a "revive" this long after the downed prompt was last SEEN is stale; clear silently
+                             # (measured from the last sighting, not from going down: a real down can last 3+ minutes)
+    # Low-overhead pass (Nov 30): nothing is pending in plain gameplay, so the slow checks run at a relaxed rate.
+    DOWNED_IDLE_S = 0.5      # idle rate for the downed check (was every frame)
+    WIN_CHECK_S = 2.0        # VICTORY header read (~140 ms of OCR); was 1.0 s. The scoreboard stays up far longer
+    RESPAWN_CHECK_S = 1.0    # RESPAWNING IN countdown read (~130 ms of OCR); was 0.5 s. The countdown runs ~5 s
+    # Dec 5: the confirm/downed gray read runs every time; the extra preprocessing variants only run in a "full" pass.
+    FULL_READ_EVERY_S = 2.0  # safety pass: every variant, so a banner the gray read can't see is still caught
+    FULL_HOLD_S = 3.0        # after any sign of a kill banner / downed UI every frame is a full pass (burst logic needs it)
+    LOADING_HOLD_S = 2.5     # a loading-screen read stays valid this long (the respawn strip is read once a second)
 
     def __init__(self, death_lock_s=20.0, burst_gap_s=2.0):
         self.death_lock_s = death_lock_s
@@ -329,6 +397,11 @@ class Detector:
         self.downed_hits = 0
         self.downed_active = False
         self.last_downed_ts = -1e9
+        self.last_prompt_ts = -1e9   # last time the downed prompt was actually READ (not just held by a menu)
+        self.last_downed_check = -1e9
+        self.last_full_ts = -1e9
+        self.full_until = -1e9
+        self.loading_until = -1e9
         self.last_death_ts = -1e9
         self.last_win_check = -1e9
         self.last_win_ts = -1e9
@@ -367,8 +440,18 @@ class Detector:
         if self.downed_active and self.last_feed_ts is not None and ts - self.last_feed_ts > self.FEED_GAP_S:
             self.last_downed_ts = ts
         self.last_feed_ts = ts
-        n, seen = count_confirm(frame)
+        # Loading screen between matches ("// DEPLOYING... PLEASE STANDBY"): nothing on it can be a kill, a prompt
+        # or a balance, so skip those reads until it is gone (the respawn strip below keeps being read).
+        loading = ts < self.loading_until
+        full = ts - self.last_full_ts >= self.FULL_READ_EVERY_S or ts < self.full_until
+        if full and not loading:
+            self.last_full_ts = ts
+        if loading:
+            n, seen = 0, []
+        else:
+            n, seen = count_confirm(frame, full=full)
         if n:
+            self.full_until = ts + self.FULL_HOLD_S
             self.last_confirm_ts = ts
         elif ts - self.last_confirm_ts > self.burst_gap_s:
             self.burst_max = 0
@@ -384,7 +467,7 @@ class Detector:
         else:
             self.pending = 0
         # ---- wins: end-of-match scoreboard ----
-        if ts - self.last_win_check >= 1.0:
+        if ts - self.last_win_check >= self.WIN_CHECK_S:
             self.last_win_check = ts
             wtext = " ".join(ocr_lines(v_gray(region(frame, "win"))))
             if RE_WIN.search(wtext):
@@ -396,9 +479,23 @@ class Detector:
                 self.win_hits = 0
         # ---- downed (info) ----
         SIDE_TEXT.clear()
-        down, dtext = downed_cues(frame)
+        # While nothing is pending (not downed, no hit in progress) read it at most every DOWNED_IDLE_S; once a hit is
+        # seen it runs every frame as before.
+        checked = False
+        if loading:
+            down, dtext = False, ""
+        elif self.downed_active or self.downed_hits or ts - self.last_downed_check >= self.DOWNED_IDLE_S:
+            self.last_downed_check = ts
+            down, dtext = downed_cues(frame, full=full or self.downed_active or bool(self.downed_hits))
+            checked = True
+        else:
+            down, dtext = False, ""
         side = list(SIDE_TEXT)
-        if down:
+        if not checked and not loading:
+            pass
+        elif down:
+            self.full_until = max(self.full_until, ts + self.FULL_HOLD_S)
+            self.last_prompt_ts = ts
             self.downed_hits += 1
             self.last_downed_ts = ts
             if self.downed_hits >= 2 and not self.downed_active:
@@ -408,17 +505,28 @@ class Detector:
         else:
             self.downed_hits = 0
             # Prompt gone while downed: is a menu/inventory/map covering it? Then hold, don't count it.
-            if self.downed_active:
+            if self.downed_active and not loading:
                 if ts - self.last_occl_check >= 0.5:
                     self.last_occl_check = ts
-                    self.occluded = is_occluded(frame)
+                    # A revive in progress replaces the prompt with a green ring (no text). It is a downed UI, not a
+                    # revive: hold the grace window, so a revive that gets interrupted does not fire REVIVED first.
+                    # The pixel check is far cheaper than the centre-strip OCR, so it goes first.
+                    self.occluded = is_reviving(frame) or is_occluded(frame)
                 if self.occluded:
                     self.last_downed_ts = ts
         # ---- death: respawn countdown (checked every 0.5 s) ----
         rtext = None
-        if ts - self.last_respawn_check >= 0.5:
+        if ts - self.last_respawn_check >= self.RESPAWN_CHECK_S:
             self.last_respawn_check = ts
             rtext = " ".join(ocr_lines(v_gray(region(frame, "respawn"))))
+            if RE_LOADING.search(rtext):
+                self.loading_until = ts + self.LOADING_HOLD_S
+                if self.downed_active:
+                    # Left the match while downed (quit / match over): the new match is not a revive. Clear silently.
+                    self.downed_active = False
+                    self.downed_hits = 0
+                    self.occluded = False
+                loading = True
             if RE_RESPAWN.search(rtext) or (self.downed_active and RE_RESPAWN_IF_DOWNED.search(rtext)):
                 self.respawn_hits += 1
                 if self.respawn_hits >= 2 and ts - self.last_death_ts > self.death_lock_s:
@@ -431,7 +539,7 @@ class Detector:
         # ---- cash: balance readout, checked every 2 s. A new value must read the same several checks in a row
         #      before it counts: 2 normally, 4 for a move over $50k (or a lobby reading moving over $20k),
         #      30 (~1 min) when it looks like the old balance with its leading digit lost ----
-        if ts - self.last_cash_check >= 2.0:
+        if ts - self.last_cash_check >= 2.0 and not loading:
             self.last_cash_check = ts
             v, how, life = read_cash_full(frame)
             if life is not None:
@@ -459,7 +567,7 @@ class Detector:
                 and self.respawn_hits == 0 and ts - self.last_death_ts > self.REVIVE_CLEAR_S:
             self.downed_active = False
             self.occluded = False
-            if ts - self.down_started_ts <= self.MAX_DOWN_S:
+            if ts - self.last_prompt_ts <= self.MAX_DOWN_S:
                 events.append("revived")
         return events, {"confirm": n, "confirm_lines": seen, "downed": dtext, "death_text": self.death_text,
                         "occluded": self.occluded if self.downed_active else False,

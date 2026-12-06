@@ -16,7 +16,7 @@ _COLOR_KEYS = ("kill", "death", "win", "cash")
 _BANNER_KEYS = ("kill", "death", "win", "win_tag", "downed", "revived")
 _REGION_KEYS = ("confirm", "downed", "center", "win", "respawn", "damagelog", "cash")
 _KEYWORD_KEYS = (
-    "confirm", "win", "respawn", "respawn_if_downed", "damagelog", "downed", "menu", "cash",
+    "confirm", "confirm_hint", "loading", "win", "respawn", "respawn_if_downed", "damagelog", "downed", "menu", "cash",
 )
 
 

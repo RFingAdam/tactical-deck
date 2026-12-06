@@ -77,7 +77,8 @@ class Events(unittest.TestCase):
     def test_downed_never_sticks(self):
         self.sl.on_event("downed")                              # revive missed by OCR
         self.assertEqual(self.at(70)["state"], "downed")
-        self.assertEqual(self.at(6)["state"], "idle")
+        self.assertEqual(self.at(200)["state"], "downed")       # a real down runs 3+ minutes (19:40 recording: 184 s)
+        self.assertEqual(self.at(40)["state"], "idle")
 
     def test_kill_clears_downed(self):
         self.sl.on_event("downed")
