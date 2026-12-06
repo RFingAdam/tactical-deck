@@ -328,6 +328,30 @@ def looks_chopped(cur, v, tol=3_000):
     return v < cur and cur >= 10 ** k and abs(v - cur % 10 ** k) <= tol
 
 
+REVIVE_RING_MIN = 0.004   # green share of the downed strip that means "a teammate is reviving you"
+
+
+def ring_fraction(frame):
+    """Share of bright-green pixels in the downed-prompt strip. While a teammate revives you the game swaps the
+    GIVE UP / CALL FOR HELP prompt for a green progress ring there, for up to ~20 s, and no text is left to read.
+    Pure pixel maths on a small crop (no OCR); 0.0 when numpy or the crop is unavailable."""
+    try:
+        import numpy as np
+        W, H = frame.size
+        l, t, r, b = REGIONS["downed"]
+        gx, gy, gw, gh = _FRAME_GAME_RECT if _FRAME_GAME_RECT else (0, 0, W, H)
+        crop = frame.crop((int(gx + l * gw), int(gy + t * gh), int(gx + r * gw), int(gy + b * gh)))
+        a = np.asarray(crop.convert("RGB"), dtype=np.int16)[::2, ::2]
+        red, green, blue = a[..., 0], a[..., 1], a[..., 2]
+        return float(((green > 140) & (green - red > 60) & (green - blue > 40)).mean())
+    except Exception:
+        return 0.0
+
+
+def is_reviving(frame):
+    return ring_fraction(frame) >= REVIVE_RING_MIN
+
+
 def is_occluded(frame):
     """True when a full-screen menu/inventory/map covers the HUD. The 3D world yields almost no OCR words;
     menus yield many lines or a known menu keyword. Only called while downed, so its cost is bounded."""
@@ -484,7 +508,10 @@ class Detector:
             if self.downed_active and not loading:
                 if ts - self.last_occl_check >= 0.5:
                     self.last_occl_check = ts
-                    self.occluded = is_occluded(frame)
+                    # A revive in progress replaces the prompt with a green ring (no text). It is a downed UI, not a
+                    # revive: hold the grace window, so a revive that gets interrupted does not fire REVIVED first.
+                    # The pixel check is far cheaper than the centre-strip OCR, so it goes first.
+                    self.occluded = is_reviving(frame) or is_occluded(frame)
                 if self.occluded:
                     self.last_downed_ts = ts
         # ---- death: respawn countdown (checked every 0.5 s) ----

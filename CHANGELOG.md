@@ -4,6 +4,7 @@
 
 - **HUD: no more menu false kills.** A bare `CONFIRM` button (shop, deploy, quit dialogs), `CONFIRM PURCHASE`, `CONFIRMATION` or `SKILL CONTROL` no longer counts as a KILL CONFIRMED line.
 - **HUD: loading screens.** The `// DEPLOYING... PLEASE STANDBY` screen is detected from text already read; kill-feed, downed-prompt and money reads pause while it is up, and quitting a match while downed no longer produces a REVIVED in the next match.
+- **HUD: interrupted revives.** The green ring that replaces the downed prompt while a teammate revives you is recognised (pixel check, no OCR) and holds the revive grace window, so an interrupted revive no longer fires REVIVED followed by a second downed.
 - **HUD: long downs get their revive.** The 120 s stale-revive limit counts from the last time the downed prompt was seen (not from going down), and the status line keeps DOWN up for 300 s instead of 75 s.
 - **HUD: about half the OCR reads.** Kill-feed, downed and damage-log regions read one preprocessing variant per frame and escalate only on a hint, plus a full pass every 2 s. Includes the Nov 30 low-overhead pass (win/respawn/downed checks at a relaxed idle rate). New `hud/tools/ocr_corpus.py` and `hud/tools/replay_corpus.py` measure reads and replay events offline.
 - **Haven: add your own songs and spoken lines.** `tools/haven/add_song.py` adds files one at a time or from an inbox folder, assigns deck pages, and backs up the library before every change. See [docs/songs.md](docs/songs.md).

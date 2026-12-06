@@ -44,6 +44,7 @@ def one(path):
     out["dlog_gray"] = tess(wd.v_gray(g))
     out["win_gray"] = tess(wd.v_gray(reg(fr, "win", 1.0)))
     out["respawn_gray"] = tess(wd.v_gray(reg(fr, "respawn", 1.0)))
+    out["green"] = wd.ring_fraction(fr)   # revive-ring pixel share of the downed strip (no OCR)
     out["center_gray"] = tess(wd.v_gray(reg(fr, "center", 0.8)))
     return out
 

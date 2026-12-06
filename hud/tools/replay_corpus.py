@@ -42,6 +42,7 @@ def install():
         return lines
     wd.ocr_lines = ocr_lines
     wd.read_cash_full = lambda f: (None, "none", None)
+    wd.is_reviving = lambda f: REC.get("green", 0.0) >= wd.REVIVE_RING_MIN   # green revive ring share, saved by ocr_corpus.py
 
 def tstamp(f):
     m = re.match(r"(\d{4}-\d\d-\d\d)_(\d\d)-(\d\d)-(\d\d)_(\d+)\.jpg", f)

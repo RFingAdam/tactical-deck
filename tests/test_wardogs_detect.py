@@ -255,6 +255,36 @@ def test_loading_screen_skips_the_expensive_reads(monkeypatch):
     assert seen["confirm"] == 40                           # plain gameplay still reads the kill feed every frame
 
 
+def test_revive_ring_while_prompt_is_hidden_is_not_a_revive(monkeypatch):
+    # A teammate starts reviving: the prompt is replaced by a green ring for ~15 s, then the revive is interrupted and
+    # the prompt comes back. Without the ring check that gap read as "REVIVED", then "downed" again seconds later.
+    monkeypatch.setattr(wd, "is_reviving", lambda f: f.get("ring", False))
+    ring = {"ring": True}
+    ev = run([(GAME, 2), (DOWN, 4), (ring, 16), (DOWN, 4), (GAME, 8)])
+    assert kinds(ev) == ["downed", "revived"]
+    assert ev[-1][0] >= 2 + 4 + 16 + 4 + 6                # only the real revive at the end, 6 s after the prompt left
+
+
+def test_revive_ring_then_standing_up_fires_after_the_grace_window(monkeypatch):
+    monkeypatch.setattr(wd, "is_reviving", lambda f: f.get("ring", False))
+    ev = run([(GAME, 2), (DOWN, 4), ({"ring": True}, 12), (GAME, 8)])
+    assert kinds(ev) == ["downed", "revived"]
+    assert ev[-1][0] >= 2 + 4 + 12 + 6
+
+
+def test_ring_fraction_reads_green_ring_not_gameplay():
+    pil = pytest.importorskip("PIL.Image")
+    pytest.importorskip("numpy")
+    W, H = 1000, 400
+    dark, ring = pil.new("RGB", (W, H), (20, 20, 20)), pil.new("RGB", (W, H), (20, 20, 20))
+    for x in range(int(W * 0.48), int(W * 0.52)):
+        for y in range(int(H * 0.88), int(H * 0.92)):
+            ring.putpixel((x, y), (40, 220, 90))
+    assert wd.ring_fraction(dark) == 0.0 and wd.is_reviving(ring) and not wd.is_reviving(dark)
+    grey_hud = pil.new("RGB", (W, H), (200, 200, 200))
+    assert not wd.is_reviving(grey_hud)
+
+
 def test_gameplay_without_the_loading_text_is_unaffected():
     ev = run([(GAME, 2), (DOWN, 4), ({"respawn": ["WAITING TO DEPLOY"]}, 2), (GAME, 8)])
     assert kinds(ev) == ["downed", "revived"]

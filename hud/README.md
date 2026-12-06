@@ -82,6 +82,7 @@ Pause or resume it from the control panel, or set `auto_detect` to false in `con
 - A menu button can't count as a kill: a bare `CONFIRM` (shop, deploy or quit dialogs), `CONFIRM PURCHASE` and `CONFIRMATION` no longer match "KILL CONFIRMED".
 - The match-to-match loading screen (`// DEPLOYING... PLEASE STANDBY`) is recognised from the centre strip the detector already reads. While it is up the kill-feed, downed-prompt and money reads are skipped, and a downed state left behind by quitting a match is dropped without a REVIVED.
 - A revive after a long down still fires. The 120 s "stale revive" limit now counts from the last time the downed prompt was actually seen, so a 3-minute down gets its REVIVED while a prompt hidden behind a menu for 2 minutes still clears quietly.
+- A revive in progress (the green ring that replaces the GIVE UP / CALL FOR HELP prompt for up to ~20 s) counts as downed UI, found by a small pixel check before any OCR. If the revive is interrupted and the prompt returns, no REVIVED fires in between.
 - Fewer OCR reads: the kill-feed region is read once per frame (gray) instead of three times, and the inverted and thresholded rescue reads run only when the gray read finds or hints at a banner, or in a full pass every 2 s (every frame for 3 s after a hint). The downed and damage-log regions work the same way. `tools/replay_corpus.py` replays saved OCR text through the detector to count reads and compare events.
 
 ## STREAM PROFIT
