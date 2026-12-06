@@ -38,10 +38,13 @@ except Exception:
     import wardogs_detect as wd
 
 
+REAL_COUNT_CONFIRM, REAL_DOWNED_CUES = wd.count_confirm, wd.downed_cues   # the fixture below scripts both
+
+
 @pytest.fixture(autouse=True)
 def scripted(monkeypatch):
-    monkeypatch.setattr(wd, "count_confirm", lambda f: (0, []))
-    monkeypatch.setattr(wd, "downed_cues", lambda f: (f.get("down", False), "GIVE UP" if f.get("down") else ""))
+    monkeypatch.setattr(wd, "count_confirm", lambda f, full=False: (0, []))
+    monkeypatch.setattr(wd, "downed_cues", lambda f, full=False: (f.get("down", False), "GIVE UP" if f.get("down") else ""))
     monkeypatch.setattr(wd, "region", lambda f, name: (f, name))
     monkeypatch.setattr(wd, "v_gray", lambda c: c)
     monkeypatch.setattr(wd, "ocr_lines", lambda c: c[0].get(c[1], []))
@@ -121,6 +124,139 @@ def test_gameplay_with_a_couple_of_words_is_not_a_menu():
     # A teammate name tag or a sign in the world must not freeze the revive forever.
     world = {"center": ["SwampBewdy", "Gas"]}
     ev = run([(GAME, 2), (DOWN, 4), (world, 8)])
+    assert kinds(ev) == ["downed", "revived"]
+
+
+# ---- menu / loading-screen false triggers (Dec 5) ----------------------------------------------------------------
+
+LOADING = {"respawn": ["// DEPLOYING... PLEASE STANDBY"]}
+
+
+@pytest.mark.parametrize("text", [
+    "KILL CONFIRMED", "KILL CONFIRMEO", "RILL CONFIRMED", "K1LL CONFIRMED", "KIL CONFIRMED", "KILLCONFIRMED",
+    "KILL CONF", "KILL CON", "CONFIRMED", "CONFIRMEC", "NFIRMED", "+$800 KILL CONFIRMED",
+])
+def test_confirm_regex_matches_kill_banner(text):
+    assert wd.RE_CONFIRM.search(text)
+
+
+@pytest.mark.parametrize("text", [
+    "CONFIRM", "Confirm", "CONFIRM PURCHASE", "CONFIRM DEPLOY", "CONFIRMATION", "SKILL CONTROL", "CONTROL ZONE",
+    "KILL CONTRIBUTION", "TOTAL BRIBE $0", "TACTICAL DEPLOYMENT +$800", "SPOTTED KILL ASSIST",
+])
+def test_confirm_regex_ignores_menu_buttons_and_other_hud_text(text):
+    assert not wd.RE_CONFIRM.search(text)
+
+
+def test_confirm_button_is_not_a_kill():
+    """A menu CONFIRM button (shop, deploy, quit) used to count as a KILL CONFIRMED line under the crosshair."""
+    assert not wd.RE_CONFIRM.search("CONFIRM")
+    assert wd.RE_LOADING.search("// DEPLOYING... PLEASE STANDBY") and wd.RE_LOADING.search("PLEASE STANDBY")
+    assert not wd.RE_LOADING.search("DEPLOYING FLARES") and not wd.RE_LOADING.search("TACTICAL DEPLOYMENT")
+
+
+def test_real_banner_survives_the_stricter_regex_through_count_confirm(monkeypatch):
+    texts = {"gray": ["KILL CONFIRMED"], "inv": ["KILL CONFIRMED", "KILL CONFIRMED"], "thr": []}
+    calls = _variants(monkeypatch, texts)
+    n, seen = REAL_COUNT_CONFIRM("frame")
+    assert n == 2 and calls == ["gray", "inv", "thr"]     # gray found a line: the other reads still run (multi-kill count)
+
+
+def _variants(monkeypatch, texts):
+    """Make the real OCR readers run against scripted text per preprocessing variant; returns the call log."""
+    calls = []
+    monkeypatch.setattr(wd, "region", lambda f, name: name)
+    for v in ("gray", "inv", "thr"):
+        monkeypatch.setattr(wd, "v_" + v, lambda c, v=v: (c, v))
+
+    def ocr(img):
+        calls.append(img[1])
+        return list(texts.get(img[0] + ":" + img[1], texts.get(img[1], [])))
+    monkeypatch.setattr(wd, "ocr_lines", ocr)
+    return calls
+
+
+def test_plain_gameplay_costs_one_confirm_read(monkeypatch):
+    calls = _variants(monkeypatch, {"gray": [], "inv": [], "thr": []})
+    assert REAL_COUNT_CONFIRM("frame") == (0, [[]])
+    assert calls == ["gray"]                               # was gray + inv + thr every frame
+
+
+def test_unrelated_hud_text_costs_one_confirm_read(monkeypatch):
+    calls = _variants(monkeypatch, {"gray": ["TOTAL BRIBE $0", "BRIBE + $50"]})
+    assert REAL_COUNT_CONFIRM("frame")[0] == 0
+    assert calls == ["gray"]
+
+
+def test_banner_fragment_or_full_pass_runs_every_variant(monkeypatch):
+    calls = _variants(monkeypatch, {"gray": ["KIL CONFI"], "inv": ["KILL CONFIRMED"], "thr": []})
+    assert REAL_COUNT_CONFIRM("frame")[0] == 1             # gray hinted at a banner; inverted read rescued it
+    assert calls == ["gray", "inv", "thr"]
+    calls.clear()
+    monkeypatch.setattr(wd, "ocr_lines", lambda img: (calls.append(img[1]) or []))
+    assert REAL_COUNT_CONFIRM("frame", full=True)[0] == 0  # the periodic safety pass reads every variant
+    assert calls == ["gray", "inv", "thr"]
+
+
+def test_profile_without_hint_pattern_keeps_all_three_reads(monkeypatch):
+    monkeypatch.setattr(wd, "RE_CONFIRM_HINT", None)
+    calls = _variants(monkeypatch, {})
+    REAL_COUNT_CONFIRM("frame")
+    assert calls == ["gray", "inv", "thr"]
+
+
+def test_downed_prompt_found_on_first_read_stops(monkeypatch):
+    calls = _variants(monkeypatch, {"downed:gray": ["GIVE UP CALL FOR HELP"], "downed:inv": []})
+    assert REAL_DOWNED_CUES("frame") == (True, "GIVE UP CALL FOR HELP")
+    assert calls == ["gray"]
+
+
+def test_empty_downed_regions_cost_two_reads_not_four(monkeypatch):
+    calls = _variants(monkeypatch, {})
+    assert REAL_DOWNED_CUES("frame") == (False, "")
+    assert calls == ["gray", "gray"]                       # downed + damage-log region, gray only
+    calls.clear()
+    assert REAL_DOWNED_CUES("frame", full=True) == (False, "")
+    assert calls == ["gray", "inv", "gray", "inv"]
+
+
+def test_inverted_read_rescues_a_prompt_gray_could_see_words_around(monkeypatch):
+    calls = _variants(monkeypatch, {"downed:gray": ["NEARBY"], "downed:inv": ["GIVE UP CALL FOR HELP"]})
+    assert REAL_DOWNED_CUES("frame")[0] is True
+    assert calls == ["gray", "inv"]
+
+
+def test_long_down_still_gets_its_revive():
+    # 19:40 recording on 2026-12-04: the prompt stayed up for 184 s before a teammate revived him.
+    ev = run([(GAME, 2), (DOWN, 184), (GAME, 8)])
+    assert kinds(ev) == ["downed", "revived"]
+
+
+def test_loading_screen_while_downed_is_not_a_revive():
+    # Quit / match over while downed: the next match's first seconds must not read as "REVIVED".
+    ev = run([(GAME, 2), (DOWN, 4), (LOADING, 6), (GAME, 12)])
+    assert kinds(ev) == ["downed"]
+
+
+def test_loading_screen_skips_the_expensive_reads(monkeypatch):
+    seen = {"confirm": 0, "downed": 0}
+
+    def bump(key, ret):
+        def fn(f, full=False):
+            seen[key] += 1
+            return ret
+        return fn
+    monkeypatch.setattr(wd, "count_confirm", bump("confirm", (0, [])))
+    monkeypatch.setattr(wd, "downed_cues", bump("downed", (False, "")))
+    run([(LOADING, 10)])
+    assert seen["confirm"] <= 2 and seen["downed"] <= 2    # 40 frames; only the one before the strip was read
+    seen.update(confirm=0, downed=0)
+    run([(GAME, 10)])
+    assert seen["confirm"] == 40                           # plain gameplay still reads the kill feed every frame
+
+
+def test_gameplay_without_the_loading_text_is_unaffected():
+    ev = run([(GAME, 2), (DOWN, 4), ({"respawn": ["WAITING TO DEPLOY"]}, 2), (GAME, 8)])
     assert kinds(ev) == ["downed", "revived"]
 
 

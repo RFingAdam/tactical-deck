@@ -50,7 +50,7 @@ A single short line that tells a muted viewer what is happening, for a vertical 
 | `FLYING IN` | pilot key hints in the lower-right hint panel (`COLLECTIVE LIFT / DESCENT`, `DEPLOY FLARES`) |
 | `RIDING IN` | `CHANGE SEAT` hint without the pilot hints (passenger or any vehicle seat; air vs ground can't be told apart) |
 | `DEPLOYING` | the `WAITING TO DEPLOY...` screen (centre) |
-| `DOWN - WAITING ON A REVIVE` | the existing downed detection (max 75 s, so a missed revive can't stick) |
+| `DOWN - WAITING ON A REVIVE` | the existing downed detection (max 300 s: real downs run 3+ minutes, and a kill, death, seat or the deploy screen clears it sooner) |
 | `KIA - REDEPLOYING` | a counted death (until the deploy screen or 30 s) |
 | `BACK IN THE FIGHT` | 10 s after the deploy screen closes |
 | `BACK UP - REVIVED` | a revive |
@@ -77,6 +77,12 @@ While `WardogsClient-Win64-Shipping.exe` is the focused window, the server reads
 | Win | the end-of-match scoreboard headed **VICTORY**. DEFEAT and the "<TEAM> WINS" splash are ignored |
 
 Pause or resume it from the control panel, or set `auto_detect` to false in `config.json`. Switch games from **Game** on the control page (`hud/games/<id>.json`); it applies live, no restart. See [CONTRIBUTING.md](../CONTRIBUTING.md#add-a-game) to add a profile.
+
+### Menus, loading screens and detector cost
+- A menu button can't count as a kill: a bare `CONFIRM` (shop, deploy or quit dialogs), `CONFIRM PURCHASE` and `CONFIRMATION` no longer match "KILL CONFIRMED".
+- The match-to-match loading screen (`// DEPLOYING... PLEASE STANDBY`) is recognised from the centre strip the detector already reads. While it is up the kill-feed, downed-prompt and money reads are skipped, and a downed state left behind by quitting a match is dropped without a REVIVED.
+- A revive after a long down still fires. The 120 s "stale revive" limit now counts from the last time the downed prompt was actually seen, so a 3-minute down gets its REVIVED while a prompt hidden behind a menu for 2 minutes still clears quietly.
+- Fewer OCR reads: the kill-feed region is read once per frame (gray) instead of three times, and the inverted and thresholded rescue reads run only when the gray read finds or hints at a banner, or in a full pass every 2 s (every frame for 3 s after a hint). The downed and damage-log regions work the same way. `tools/replay_corpus.py` replays saved OCR text through the detector to count reads and compare events.
 
 ## STREAM PROFIT
 `cash_delta = (cash_now - cash_start) + cash_invested`.
